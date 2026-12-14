@@ -13,18 +13,21 @@
 
 # No ignorar requirements.txt
 !requirements.txt
+!legacy-desktop/requirements.txt
 
 # No ignorar README.md
 !README.md
+!legacy-desktop/README.md
 
 # No ignorar build.spec
 !build.spec
+!legacy-desktop/build.spec
 
-# No ignorar icons folder (app icons for all platforms)
-!icons/
-!icons/*.ico
-!icons/*.svg
-!icons/*.icns
+# No ignorar icons folder (archived legacy desktop app icons)
+!legacy-desktop/icons/
+!legacy-desktop/icons/*.ico
+!legacy-desktop/icons/*.svg
+!legacy-desktop/icons/*.icns
 
 # No ignorar screenshots necesarios para README
 !screenshots/

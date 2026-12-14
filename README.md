@@ -96,13 +96,15 @@ npm run build
 
 GitHub Pages deployment is handled by `.github/workflows/deploy-frontend.yml` when changes are pushed to `main`.
 
-## Legacy Desktop App
+## Legacy Desktop App (Archived)
 
-Older Python desktop builds are still available from GitHub Releases:
+The original Python/PyQt5 desktop application has been **frozen and archived** under [`legacy-desktop/`](legacy-desktop/README.md) as of December 2026 and is no longer actively maintained. All active development lives in [`web-app/`](web-app/).
+
+Older Python desktop builds remain available from GitHub Releases:
 
 https://github.com/Fr4nzz/rename_photos_AI/releases
 
-Those builds bundled ExifTool for local file metadata operations. The hosted web app now covers everything the desktop app does, including RAW rotation, so it is the recommended version.
+Those builds bundled ExifTool for local file metadata operations. The hosted web app now covers everything the desktop app does, including local CAMID reading and lossless RAW rotation, so it is the recommended version.
 
 ## License Notes
 
