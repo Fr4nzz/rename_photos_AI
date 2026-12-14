@@ -100,9 +100,10 @@ export async function loadImage(file: File): Promise<HTMLImageElement> {
  */
 
 // ── Worker pool ──────────────────────────────────────────────────────────────
-const POOL_SIZE = navigator.hardwareConcurrency
-  ? Math.min(navigator.hardwareConcurrency, 4)
-  : 2
+const POOL_SIZE =
+  typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+    ? Math.min(navigator.hardwareConcurrency, 4)
+    : 2
 
 let workers: Worker[] | null = null
 let nextWorker = 0
