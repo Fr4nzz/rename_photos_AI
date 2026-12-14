@@ -6,27 +6,36 @@ on:
     paths:
       - '.github/workflows/deploy-frontend.yml'
       - 'web-app/src/**'
+      - 'web-app/scripts/**'
       - 'web-app/public/**'
       - 'web-app/package.json'
       - 'web-app/package-lock.json'
+      - 'web-app/eslint.config.js'
+      - 'web-app/tsconfig*.json'
+      - 'web-app/vite.config.ts'
+      - 'web-app/index.html'
+  pull_request:
+    paths:
+      - '.github/workflows/deploy-frontend.yml'
+      - 'web-app/src/**'
+      - 'web-app/scripts/**'
+      - 'web-app/public/**'
+      - 'web-app/package.json'
+      - 'web-app/package-lock.json'
+      - 'web-app/eslint.config.js'
+      - 'web-app/tsconfig*.json'
       - 'web-app/vite.config.ts'
       - 'web-app/index.html'
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
-  build-and-deploy:
+  check:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: true
 
     steps:
       - uses: actions/checkout@v4
@@ -38,17 +47,33 @@ jobs:
           cache-dependency-path: web-app/package-lock.json
 
       - name: Install dependencies
-        run: cd web-app && npm ci
+        run: npm --prefix web-app ci
 
-      - name: Build
-        run: cd web-app && npm run build
+      - name: Lint, test, and build
+        run: npm --prefix web-app run check
 
-      - uses: actions/configure-pages@v5
-
-      - uses: actions/upload-pages-artifact@v3
+      - name: Upload GitHub Pages artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: web-app/dist
 
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
+    "check": "npm run lint && npm test && npm run build",
     "envelope-lines": "esbuild src/node/envelopeLines.ts --bundle --platform=node --format=esm --target=node20 --external:onnxruntime-node --external:sharp --alias:@=./src --log-level=warning --outfile=node_modules/.cache/envelope-lines.mjs && node node_modules/.cache/envelope-lines.mjs"
   },
   "dependencies": {

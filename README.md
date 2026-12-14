@@ -87,9 +87,7 @@ npm run dev
 
 ```bash
 cd web-app
-npm run lint
-npm test                 # unit tests (orientation, rename planning, RAW previews, reader rules)
-npm run build
+npm run check            # lint + unit tests + TypeScript check + production build
 ```
 
 `PARITY=1 npx vitest run src/lib/ocr/__tests__/parity.test.ts` compares the browser reader with the evaluated Python pipeline, which needs the local evaluation data.
