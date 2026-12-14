@@ -1,5 +1,7 @@
-import type { FileEntry } from '@/types'
+import type { FileEntry, PhotoRow } from '@/types'
 import { ALL_SUPPORTED_EXTENSIONS, SUPPORTED_COMPRESSED_EXTENSIONS, SUPPORTED_RAW_EXTENSIONS } from './constants'
+
+export const ROTATION_BACKUP_DIR = 'rotation_backups'
 
 export function supportsDirectoryPicker(): boolean {
   return 'showDirectoryPicker' in window
@@ -35,6 +37,80 @@ export async function openDirectoryPicker(): Promise<FileSystemDirectoryHandle> 
   return await window.showDirectoryPicker({ mode: 'readwrite' })
 }
 
+/**
+ * Get a readwrite directory handle, reusing `stored` when permission is granted or can be requested.
+ * Falls back to showing a directory picker when no writable stored handle is available.
+ */
+export async function getReadWriteDirHandle(
+  stored?: FileSystemDirectoryHandle | null
+): Promise<FileSystemDirectoryHandle> {
+  if (stored) {
+    const perm = await stored.queryPermission?.({ mode: 'readwrite' })
+    if (perm === 'granted') return stored
+    const req = await stored.requestPermission?.({ mode: 'readwrite' })
+    if (req === 'granted') return stored
+  }
+  if (!window.showDirectoryPicker) {
+    throw new Error(folderAccessHelp())
+  }
+  return await window.showDirectoryPicker({
+    id: 'photo-rename',
+    mode: 'readwrite',
+  })
+}
+
+export async function listFileNamesInDir(dirHandle: FileSystemDirectoryHandle): Promise<string[]> {
+  const names: string[] = []
+  for await (const [name, entry] of dirHandle.entries()) {
+    if (entry.kind === 'file') names.push(name)
+  }
+  return names
+}
+
+export async function getBackupDir(
+  dirHandle: FileSystemDirectoryHandle
+): Promise<FileSystemDirectoryHandle> {
+  return await dirHandle.getDirectoryHandle(ROTATION_BACKUP_DIR, { create: true })
+}
+
+export async function copyFileIntoDir(
+  dirHandle: FileSystemDirectoryHandle,
+  fileName: string,
+  file: File | Blob
+): Promise<void> {
+  const handle = await dirHandle.getFileHandle(fileName, { create: true })
+  const writable = await handle.createWritable()
+  await writable.write(file)
+  await writable.close()
+}
+
+/**
+ * Rename a file in-place within a directory.
+ * Tries native move() first (O(1) rename), then falls back to copy-and-delete.
+ */
+export async function renameFileInDir(
+  dirHandle: FileSystemDirectoryHandle,
+  oldName: string,
+  newName: string
+): Promise<void> {
+  if (oldName === newName) return
+
+  const sourceHandle = await dirHandle.getFileHandle(oldName)
+
+  if (sourceHandle.move) {
+    try {
+      await sourceHandle.move(newName)
+      return
+    } catch {
+      // move() not supported for local files — fall through to copy-and-delete
+    }
+  }
+
+  const file = await sourceHandle.getFile()
+  await copyFileIntoDir(dirHandle, newName, file)
+  await dirHandle.removeEntry(oldName)
+}
+
 export async function getImageFilesFromHandle(
   handle: FileSystemDirectoryHandle,
   type: 'all' | 'compressed' | 'raw' = 'all'
@@ -52,6 +128,24 @@ export async function getImageFilesFromHandle(
   }
 
   return entries.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/**
+ * Re-read a directory and build a fresh row.from -> File lookup map keyed by each row's currentPath.
+ */
+export async function buildFileMapFromDir(
+  dirHandle: FileSystemDirectoryHandle,
+  rows: Pick<PhotoRow, 'from' | 'currentPath'>[]
+): Promise<Map<string, File>> {
+  const entries = await getImageFilesFromHandle(dirHandle, 'all')
+  const filesByName = new Map<string, File>()
+  for (const e of entries) filesByName.set(e.name, e.file)
+  const newFileMap = new Map<string, File>()
+  for (const row of rows) {
+    const file = filesByName.get(row.currentPath)
+    if (file) newFileMap.set(row.from, file)
+  }
+  return newFileMap
 }
 
 export function getImageFilesFromInput(

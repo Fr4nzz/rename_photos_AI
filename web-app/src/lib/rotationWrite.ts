@@ -2,6 +2,7 @@
 import { SUPPORTED_RAW_EXTENSIONS } from './constants'
 import { getRotationLog, saveRotationLog } from './csvHandler'
 import { getErrorMessage } from './errors'
+import { listFileNamesInDir } from './fileAccess'
 import { logger } from './logger'
 import { readOrientation, rotateLossless, writeOrientation } from './orientation'
 import { companionsOf, indexByStem } from './renamePlan'
@@ -9,11 +10,7 @@ import { pendingRotation } from './rotationPlan'
 import { useProcessingStore } from '@/stores/processingStore'
 import type { PhotoRow, RotationLogEntry } from '@/types'
 
-export async function listFolder(dirHandle: FileSystemDirectoryHandle): Promise<string[]> {
-  const names: string[] = []
-  for await (const [name, entry] of dirHandle.entries()) if (entry.kind === 'file') names.push(name)
-  return names
-}
+export const listFolder = listFileNamesInDir
 
 /**
  * Give a photo's RAW companions the photo's own orientation tag. The JPEG and the RAW of one shot

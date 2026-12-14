@@ -7,22 +7,17 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { useProcessingStore } from '@/stores/processingStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { BROWSER_ROTATABLE_EXTENSIONS, SUPPORTED_RAW_EXTENSIONS } from '@/lib/constants'
-import { companionsOf, indexByStem } from '@/lib/renamePlan'
-import { listFolder, syncCompanions } from '@/lib/rotationWrite'
 import {
+  ROTATION_BACKUP_DIR,
   getImageFilesFromHandle,
   folderAccessHelp,
   getImageFilesFromInput,
   openDirectoryPicker,
   supportsDirectoryPicker,
 } from '@/lib/fileAccess'
-import {
-  clearPreviewCache,
-  rotateBrowserImageFile,
-} from '@/lib/imageProcessing'
+import { rotateFilesInDir, undoRotationLogEntries } from '@/lib/fileOperations'
+import { clearPreviewCache } from '@/lib/imageProcessing'
 import { getRotationLog, saveDirHandle, saveRotationLog } from '@/lib/csvHandler'
-import { rotateLossless, writeOrientation } from '@/lib/orientation'
 import { getErrorMessage, getErrorName } from '@/lib/errors'
 import {
   invertImageSelection,
@@ -38,24 +33,6 @@ import { ProcessingControls } from '@/components/process/ProcessingControls'
 import { ReviewPane } from '@/components/review/ReviewPane'
 import { FolderAccessBanner } from './FolderAccessBanner'
 import { useProcessTab } from '@/hooks/useProcessTab'
-import type { RotationLogEntry } from '@/types'
-
-const ROTATION_BACKUP_DIR = 'rotation_backups'
-
-async function getBackupDir(dirHandle: FileSystemDirectoryHandle): Promise<FileSystemDirectoryHandle> {
-  return dirHandle.getDirectoryHandle(ROTATION_BACKUP_DIR, { create: true })
-}
-
-async function copyFileIntoDir(
-  dirHandle: FileSystemDirectoryHandle,
-  fileName: string,
-  file: File | Blob
-) {
-  const handle = await dirHandle.getFileHandle(fileName, { create: true })
-  const writable = await handle.createWritable()
-  await writable.write(file)
-  await writable.close()
-}
 
 function isPlaywrightPickerIntercept(error: unknown): boolean {
   return getErrorName(error) === 'AbortError'
@@ -65,26 +42,21 @@ function isPlaywrightPickerIntercept(error: unknown): boolean {
 export function PhotosView() {
   const hook = useProcessTab()
   const photoRows = useProcessingStore((s) => s.photoRows)
-  const isProcessing = useProcessingStore((s) => s.isProcessing)
   // With results (read, or loaded with the folder) the review is where the work is.
   const [view, setView] = useState<'photos' | 'review'>(() => (useProcessingStore.getState().photoRows.length ? 'review' : 'photos'))
   const reviewing = view === 'review' && photoRows.length > 0
   const [focus, setFocus] = useState<{ photoId: number } | null>(null)
   const reviewCount = photoRows.filter((r) => r.review).length
 
-  // a finished read opens the review, and so do results arriving (the folder's, loaded with it)
-  const wasProcessing = useRef(false)
-  const hadRows = useRef(photoRows.length > 0)
+  // a finished read, results arriving with a folder, or assistant edits open the review
   useEffect(() => {
-    if ((wasProcessing.current && !isProcessing && photoRows.length) || (!hadRows.current && photoRows.length && !isProcessing)) setView('review')
-    wasProcessing.current = isProcessing
-    hadRows.current = photoRows.length > 0
-  }, [isProcessing, photoRows.length])
-  // the assistant changing rows, or the page holding this app asking for it (embed: «Review with Claude»)
-  const hostChanges = useProcessingStore((s) => s.hostLog.length)
-  useEffect(() => {
-    if (hostChanges && photoRows.length) setView('review')
-  }, [hostChanges]) // eslint-disable-line react-hooks/exhaustive-deps
+    return useProcessingStore.subscribe((state, prev) => {
+      const finishedRead = prev.isProcessing && !state.isProcessing && state.photoRows.length > 0
+      const resultsArrived = prev.photoRows.length === 0 && state.photoRows.length > 0 && !state.isProcessing
+      const hostUpdated = state.hostLog.length !== prev.hostLog.length && state.hostLog.length > 0 && state.photoRows.length > 0
+      if (finishedRead || resultsArrived || hostUpdated) setView('review')
+    })
+  }, [])
   useEffect(() => {
     const show = (e: Event) => (e as CustomEvent<string>).detail === 'review' && useProcessingStore.getState().photoRows.length && setView('review')
     window.addEventListener('rename:show', show)
@@ -213,53 +185,12 @@ export function PhotosView() {
     if (selected.length === 0) return
 
     setBusy(true)
-    const stems = indexByStem(await listFolder(dirHandle))
-    const entries: RotationLogEntry[] = []
-    let lossless = 0
-    let reencoded = 0
-    const failed: string[] = []
-    let backupDir: FileSystemDirectoryHandle | null = null
-
-    for (const entry of selected) {
-      try {
-        const fileHandle = await dirHandle.getFileHandle(entry.name)
-        // Lossless first: change only the EXIF Orientation tag (JPEG and camera RAW files).
-        // The UI angle is clockwise; orientation angles are counter-clockwise.
-        const tag = await rotateLossless(fileHandle, -rotationAngle)
-        if (tag) {
-          entries.push({ original: entry.name, method: 'tag', before: tag.before, after: tag.after,
-                         angle: rotationAngle, timestamp: new Date().toISOString() })
-          lossless++
-          // its RAW files (hidden unless RAW is shown) take the same orientation
-          if (!SUPPORTED_RAW_EXTENSIONS.has(entry.extension)) {
-            const others = companionsOf(entry.name, stems, SUPPORTED_RAW_EXTENSIONS).filter((n) => !selectedImageNames.has(n))
-            const synced = await syncCompanions(dirHandle, entry.name, others, rotationAngle)
-            entries.push(...synced.entries)
-          }
-          continue
-        }
-        // Files without an Orientation tag (PNG, some JPEGs): rewrite the pixels, keep a backup.
-        if (!BROWSER_ROTATABLE_EXTENSIONS.has(entry.extension)) {
-          failed.push(entry.name)
-          continue
-        }
-        const file = await fileHandle.getFile()
-        backupDir ??= await getBackupDir(dirHandle)
-        const backupName = `${new Date().toISOString().replace(/[:.]/g, '-')}__${entry.name}`
-        await copyFileIntoDir(backupDir, backupName, file)
-        const rotatedBlob = await rotateBrowserImageFile(file, rotationAngle, useExif)
-        if (!rotatedBlob) continue
-        const writable = await fileHandle.createWritable()
-        await writable.write(rotatedBlob)
-        await writable.close()
-        entries.push({ original: entry.name, method: 're-encode', backup: backupName, angle: rotationAngle,
-                       timestamp: new Date().toISOString() })
-        reencoded++
-      } catch (error: unknown) {
-        failed.push(entry.name)
-        console.warn(`Could not rotate ${entry.name}: ${getErrorMessage(error)}`)
-      }
-    }
+    const { entries, lossless, reencoded, failed } = await rotateFilesInDir(dirHandle, selected, {
+      rotationAngle,
+      selectedNames: selectedImageNames,
+      useExif,
+      onWarning: (name, error) => console.warn(`Could not rotate ${name}: ${getErrorMessage(error)}`),
+    })
 
     const nextLog = [...rotationLog, ...entries]
     setRotationLog(nextLog)
@@ -281,22 +212,10 @@ export function PhotosView() {
     }
 
     setBusy(true)
-    let restored = 0
-
-    for (const entry of [...rotationLog].reverse()) {
-      try {
-        if (entry.method === 'tag' && entry.before !== undefined) {
-          await writeOrientation(await dirHandle.getFileHandle(entry.original), entry.before)
-        } else if (entry.backup) {
-          const backupDir = await getBackupDir(dirHandle)
-          const backupFile = await (await backupDir.getFileHandle(entry.backup)).getFile()
-          await copyFileIntoDir(dirHandle, entry.original, backupFile)
-        }
-        restored++
-      } catch (error: unknown) {
-        console.warn(`Could not restore ${entry.original}: ${getErrorMessage(error)}`)
-      }
-    }
+    const restored = await undoRotationLogEntries(dirHandle, rotationLog, {
+      includeBackups: true,
+      onWarning: (name, error) => console.warn(`Could not restore ${name}: ${getErrorMessage(error)}`),
+    })
 
     setRotationLog([])
     await saveRotationLog([], dirHandle)
